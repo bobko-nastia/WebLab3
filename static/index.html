@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lab 3 OIDC Client</title>
+    <style>
+        body { font-family: sans-serif; margin: 40px; }
+        button { padding: 10px 20px; margin: 10px 0; cursor: pointer; }
+        #userInfo { margin-top: 20px; padding: 15px; border: 1px solid #ccc; display: none; background: #f9f9f9; }
+        .success { color: green; }
+        .error { color: red; }
+    </style>
+</head>
+<body>
+    <h1>OIDC Authentication (Casdoor)</h1>
+    
+    <div id="loginSection">
+        <p>You are not logged in.</p>
+        <button id="loginBtn">Login with Casdoor</button>
+    </div>
+
+    <div id="loggedInSection" style="display: none;">
+        <p class="success">You are logged in!</p>
+        <button id="getUserInfoBtn">Get User Info (/user-info)</button>
+        <button id="logoutBtn">Logout</button>
+    </div>
+
+    <div id="userInfo"></div>
+
+    <script>
+        // CONFIGURATION
+        const CASDOOR_URL = "https://localhost"; // Adjust if needed
+        const CLIENT_ID = "61050ea2af1a7248e9f0"; // REPLACE THIS
+        const REDIRECT_URI = window.location.origin + "/static/index.html";
+        const APPLICATION_NAME = "app-built-in"; // Replace with your app name if different
+        const ORGANIZATION = "built-in";
+
+        // Utilities for cookies
+        function setCookie(name, value, days) {
+            let expires = "";
+            if (days) {
+                let date = new Date();
+                date.setTime(date.getTime() + (days * 24 * 60 * 60 * 1000));
+                expires = "; expires=" + date.toUTCString();
+            }
+            document.cookie = name + "=" + (value || "")  + expires + "; path=/";
+        }
+
+        function getCookie(name) {
+            let nameEQ = name + "=";
+            let ca = document.cookie.split(';');
+            for(let i=0;i < ca.length;i++) {
+                let c = ca[i];
+                while (c.charAt(0)==' ') c = c.substring(1,c.length);
+                if (c.indexOf(nameEQ) == 0) return c.substring(nameEQ.length,c.length);
+            }
+            return null;
+        }
+
+        function eraseCookie(name) {
+            document.cookie = name+'=; Max-Age=-99999999; path=/';
+        }
+
+        // UI Logic
+        const token = getCookie("access_token");
+        
+        if (token) {
+            document.getElementById("loginSection").style.display = "none";
+            document.getElementById("loggedInSection").style.display = "block";
+        }
+
+        // 1. Handle Login Button Click (Redirect to Casdoor)
+        document.getElementById("loginBtn").addEventListener("click", () => {
+            // Standard OIDC authorization URL requires 'openid profile' scopes to return user details
+            const authUrl = `${CASDOOR_URL}/login/oauth/authorize?client_id=${CLIENT_ID}&response_type=code&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&scope=openid profile email&state=${APPLICATION_NAME}`;
+            window.location.href = authUrl;
+        });
+
+        // 2. Handle Logout
+        document.getElementById("logoutBtn").addEventListener("click", () => {
+            eraseCookie("access_token");
+            window.location.href = REDIRECT_URI; // Reload page
+        });
+
+        // 3. Handle OAuth callback (checking for 'code' in URL)
+        const urlParams = new URLSearchParams(window.location.search);
+        const code = urlParams.get('code');
+
+        if (code && !token) {
+            document.getElementById("userInfo").style.display = "block";
+            document.getElementById("userInfo").innerHTML = "Exchanging code for token...";
+            
+            // Send code to backend to get token
+            fetch("/login", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({ code: code })
+            })
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error("Login failed (Backend returned " + response.status + ")");
+                }
+                return response.json();
+            })
+            .then(data => {
+                // Save token in cookie
+                setCookie("access_token", data.access_token, 1); // Save for 1 day
+                
+                // Clear URL parameters
+                window.history.replaceState({}, document.title, REDIRECT_URI);
+                
+                // Update UI
+                document.getElementById("loginSection").style.display = "none";
+                document.getElementById("loggedInSection").style.display = "block";
+                document.getElementById("userInfo").innerHTML = '<span class="success">Token obtained successfully!</span>';
+            })
+            .catch(error => {
+                document.getElementById("userInfo").innerHTML = `<span class="error">${error.message}</span>`;
+            });
+        }
+
+        // 4. Handle Get User Info (/user-info)
+        document.getElementById("getUserInfoBtn").addEventListener("click", () => {
+            const currentToken = getCookie("access_token");
+            
+            if (!currentToken) {
+                alert("No token found. Please log in.");
+                return;
+            }
+
+            document.getElementById("userInfo").style.display = "block";
+            document.getElementById("userInfo").innerHTML = "Fetching user info...";
+
+            fetch("/user-info", {
+                method: "GET",
+                headers: {
+                    "Authorization": "Bearer " + currentToken
+                }
+            })
+            .then(response => {
+                if (response.status === 401) {
+                    throw new Error("Unauthorized: Token is invalid or expired.");
+                }
+                if (!response.ok) {
+                    throw new Error("Error fetching user info (Status: " + response.status + ")");
+                }
+                return response.json();
+            })
+            .then(data => {
+                document.getElementById("userInfo").innerHTML = `<pre>${JSON.stringify(data, null, 2)}</pre>`;
+            })
+            .catch(error => {
+                document.getElementById("userInfo").innerHTML = `<span class="error">${error.message}</span>`;
+            });
+        });
+    </script>
+</body>
+</html>

@@ -1,0 +1,48 @@
+version: '3'
+
+services:
+  casdoor:
+    image: casbin/casdoor:v1.656.0
+    container_name: casdoor
+    ports:
+      - "8000:8000"
+    environment:
+      - RUN_MODE=dev
+    volumes:
+      - ./conf:/conf
+    depends_on:
+      - db
+    networks:
+      - casdoor-net
+
+  db:
+    image: postgres:15
+    container_name: casdoor_db
+    environment:
+      - POSTGRES_USER=casdoor
+      - POSTGRES_PASSWORD=casdoor
+      - POSTGRES_DB=casdoor
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - casdoor-net
+
+  nginx:
+    image: nginx:latest
+    container_name: casdoor_nginx
+    ports:
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+    depends_on:
+      - casdoor
+    networks:
+      - casdoor-net
+
+volumes:
+  pgdata:
+
+networks:
+  casdoor-net:
+    driver: bridge
